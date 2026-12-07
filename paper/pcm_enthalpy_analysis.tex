@@ -1,0 +1,398 @@
+\documentclass[11pt,reqno]{amsart}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage[margin=2.8cm]{geometry}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\numberwithin{equation}{section}
+
+\title[Evaluating the Enthalpy Method for PCM Simulation]{Is the Enthalpy Method Really Optimal for Engineering Simulation of Phase Change Materials?}
+
+\author{PCM Enthalpy Analysis Project}
+\address{Reproducible Mathematical \& Numerical Benchmark Suite (\texttt{pcm-enthalpy-analysis})}
+
+\date{\today}
+\subjclass[2020]{Primary 35R35, 80A22; Secondary 65M08, 65M12, 35K65.}
+\keywords{Phase change materials, Stefan problem, Kirchhoff--Enthalpy method, apparent heat capacity, Landau front-tracking, supercooling, recalescence.}
+
+\begin{document}
+
+\begin{abstract}
+Fixed-grid enthalpy formulations are widely implemented in industrial thermal solvers (such as ANSYS Fluent and OpenFOAM) for simulating solid--liquid Phase Change Materials (PCMs). We examine mathematically and numerically where the enthalpy formulation excels and where alternative formulations are preferable. Against the exact two-phase Neumann similarity solution, we prove: (1)~existence and uniqueness of the positive Neumann similarity root via Mills' ratio inequality; (2)~distributional equivalence between the Kirchhoff-transformed weak enthalpy PDE $\partial_t H = \partial_{xx}\Phi(H)$ and the classical sharp-interface Stefan jump condition; (3)~exact discrete energy conservation (up to algebraic solver tolerance) and discrete monotonicity/$\ell^1$-contraction of the explicit Kirchhoff--Enthalpy finite-volume scheme under the sharp half-cell Dirichlet CFL condition $\alpha_{\max}\Delta t/\Delta x^2 \le 1/3$ ($N \ge 2$, or $\le 1/4$ for $N = 1$); (4)~an exact discrete energy-defect identity for uncorrected lagged Apparent Heat Capacity (AHC) schemes, contrasted with matched conservative secant AHC; and (5)~a monotonicity obstruction for passive, source-free equilibrium enthalpy cooling showing that single-valued equilibrium laws cannot capture supercooling or recalescence. Reproducible 1D benchmarks (with matched baselines, fixed fine time-step spatial convergence up to $N = 640$, and mesh-converged Fisher--KPP recalescence) yield a scoped engineering model selection guide.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+
+Phase Change Materials (PCMs) store and release high-density latent heat during solid--liquid transitions. Predicting moving phase fronts is governed mathematically by the \textbf{Stefan free-boundary problem}~\cite{Crank1984,Alexiades1993}. Fixed-grid enthalpy methods~\cite{Voller1987,Voller1990} are widely used in engineering software, including commercial and open-source CFD codes~\cite{FluentGuide,OpenFOAMDoc}. However, availability in general-purpose CFD codes does not imply universal superiority across all regimes.
+
+Our goal is a self-contained, reproducible analysis clarifying three concrete trade-offs on 1D benchmark problems:
+\begin{itemize}
+  \item \emph{Conservation}: Conservative Kirchhoff--Enthalpy and secant/corrected AHC schemes~\cite{Tubini2021,KonigHaagen2023} enforce the discrete First Law up to algebraic solver tolerance, whereas uncorrected lagged AHC can accumulate large positive or negative energy defects under coarse steps or narrow transition bands.
+  \item \emph{Sharp-front spatial accuracy}: In 1D smooth sharp-interface melting, fixed-grid enthalpy exhibits Voller staircase artifacts in local probe temperatures and approaches first-order asymptotic front convergence (order $1.10$ on $N = 320 \to 640$), whereas boundary-immobilized Landau front-tracking achieves clean second-order convergence (order $2.01$) in both front position and $L^2_x$ temperature~\cite{Klimes2018}.
+  \item \emph{Non-equilibrium physics}: Under passive cooling from a uniform liquid state, single-valued equilibrium enthalpy models are barred by a comparison-principle obstruction from exhibiting metastable supercooling or recalescence, requiring an independent phase-state variable.
+\end{itemize}
+
+\section{The Two-Phase Stefan Problem and Neumann Solution}
+
+Consider a semi-infinite one-dimensional PCM on $x \in [0, \infty)$ with strictly positive constant parameters $\rho, c_s, c_l, k_s, k_l, L > 0$ (density-jump effects when $\rho_s \neq \rho_l$ are noted in Section~\ref{sec:density-mush}). The initial-boundary setup is understood as uniform interior initial data $T(x, 0) = T_0 \le T_m$ ($x > 0$) and boundary condition $T(0, t) = T_w > T_m$ for $t > 0$, driving a melting front $x = s(t)$ with $s(0^+) = 0$. The classical two-phase Stefan problem seeks a $C^1$ interface $s : (0, T_{\mathrm{end}}) \to (0, \infty)$ and smooth phase temperatures $T_l, T_s$ satisfying
+\begin{align}
+  \rho c_l \frac{\partial T_l}{\partial t} &= k_l \frac{\partial^2 T_l}{\partial x^2}, \qquad 0 < x < s(t), \label{eq:heat-l}\\
+  \rho c_s \frac{\partial T_s}{\partial t} &= k_s \frac{\partial^2 T_s}{\partial x^2}, \qquad x > s(t), \label{eq:heat-s}\\
+  T_l(0, t) &= T_w \; (t > 0), \qquad \lim_{x \to \infty} T_s(x, t) = T_0, \qquad T_s(x, 0) = T_0 \; (x > 0), \label{eq:bcs}\\
+  T_l(s(t)^-, t) &= T_s(s(t)^+, t) = T_m, \label{eq:iso}\\
+  -k_l \frac{\partial T_l}{\partial x}(s(t)^-, t) &+ k_s \frac{\partial T_s}{\partial x}(s(t)^+, t) = \rho L \dot{s}(t). \label{eq:stefan-jump}
+\end{align}
+Set $\alpha_l = k_l/(\rho c_l) > 0$, $\alpha_s = k_s/(\rho c_s) > 0$, $\nu = \sqrt{\alpha_l / \alpha_s} > 0$, and phase Stefan numbers $\mathrm{Ste}_l := c_l (T_w - T_m) / L > 0$, $\mathrm{Ste}_s := c_s (T_m - T_0) / L \ge 0$.
+
+\begin{theorem}[Existence and uniqueness of the two-phase Neumann similarity root]
+\label{thm:neumann}
+The similarity ansatz $s(t) = 2\lambda\sqrt{\alpha_l t}$ with
+\begin{equation}
+  T_l(x, t) = T_w - (T_w - T_m)\frac{\operatorname{erf}\!\left(\frac{x}{2\sqrt{\alpha_l t}}\right)}{\operatorname{erf}(\lambda)}, \qquad
+  T_s(x, t) = T_0 + (T_m - T_0)\frac{\operatorname{erfc}\!\left(\frac{x}{2\sqrt{\alpha_s t}}\right)}{\operatorname{erfc}(\nu\lambda)}
+  \label{eq:neumann-T}
+\end{equation}
+solves~\eqref{eq:heat-l}--\eqref{eq:stefan-jump} if and only if $\lambda > 0$ satisfies $F(\lambda) = 0$, where
+\begin{equation}
+  F(\lambda) := \frac{\mathrm{Ste}_l}{e^{\lambda^2}\operatorname{erf}(\lambda)} - \frac{\mathrm{Ste}_s}{\nu\, e^{\nu^2\lambda^2}\operatorname{erfc}(\nu\lambda)} - \sqrt{\pi}\,\lambda.
+  \label{eq:neumann-F}
+\end{equation}
+For every $\mathrm{Ste}_l > 0$, $\mathrm{Ste}_s \ge 0$, and $\nu > 0$, $F$ is continuous and strictly decreasing on $(0, \infty)$ with $\lim_{\lambda \to 0^+} F(\lambda) = +\infty$ and $\lim_{\lambda \to \infty} F(\lambda) = -\infty$; hence~\eqref{eq:neumann-F} admits a unique positive similarity root $\lambda^* > 0$. (Uniqueness of the general classical initial-boundary-value problem among non-similarity solutions is a separate classical result~\cite{Crank1984}.)
+\end{theorem}
+
+\begin{proof}
+Direct differentiation confirms~\eqref{eq:heat-l}--\eqref{eq:iso} (including the one-phase limit $\mathrm{Ste}_s = 0$, where $T_s \equiv T_m$). Evaluating spatial derivatives at $x = s(t) = 2\lambda\sqrt{\alpha_l t}$ gives
+\[
+  \frac{\partial T_l}{\partial x}(s^-, t) = -\frac{T_w - T_m}{\sqrt{\pi \alpha_l t}}\frac{e^{-\lambda^2}}{\operatorname{erf}(\lambda)}, \qquad
+  \frac{\partial T_s}{\partial x}(s^+, t) = -\frac{T_m - T_0}{\sqrt{\pi \alpha_s t}}\frac{e^{-\nu^2\lambda^2}}{\operatorname{erfc}(\nu\lambda)}.
+\]
+Substituting into~\eqref{eq:stefan-jump} with $\dot{s}(t) = \lambda\sqrt{\alpha_l/t}$ and dividing by $\rho L\sqrt{\alpha_l/(\pi t)}$ yields $F(\lambda) = 0$.
+
+On $(0, \infty)$: (i)~$e^{\lambda^2}\operatorname{erf}(\lambda) > 0$ is strictly increasing, so $\mathrm{Ste}_l / (e^{\lambda^2}\operatorname{erf}(\lambda))$ is strictly decreasing; (ii)~for $g(u) := e^{u^2}\operatorname{erfc}(u) = \frac{2}{\sqrt{\pi}}e^{u^2}\int_u^\infty e^{-z^2}\,dz$, Mills' ratio inequality ($1 < z/u$ for $z > u > 0$) yields $2u\int_u^\infty e^{-z^2}\,dz < \int_u^\infty 2z e^{-z^2}\,dz = e^{-u^2}$, hence $g'(u) < 0$ strictly, so $-\mathrm{Ste}_s/(\nu g(\nu\lambda))$ is non-increasing; (iii)~$-\sqrt{\pi}\lambda$ is strictly decreasing. Thus $F$ is strictly decreasing on $(0, \infty)$. Since $F(\lambda) \sim \frac{\sqrt{\pi}\,\mathrm{Ste}_l}{2\lambda} \to +\infty$ as $\lambda \to 0^+$ and $F(\lambda) \le \mathrm{Ste}_l/(e^{\lambda^2}\operatorname{erf}(\lambda)) - \sqrt{\pi}\lambda \to -\infty$ as $\lambda \to \infty$, the Intermediate Value Theorem gives a unique positive root $\lambda^* > 0$.
+\end{proof}
+
+\section{Weak Enthalpy Formulation and Kirchhoff Transformation}
+
+Define volumetric enthalpy $H$ (units: $\mathrm{J/m}^3$) with $H(T_m^-) = 0$ and $H(T_m^+) = \rho L$. The single-valued equilibrium inverse map $T = \gamma(H)$ is continuous, non-decreasing, and globally Lipschitz:
+\begin{equation}
+  \gamma(H) := \begin{cases}
+    T_m + \dfrac{H}{\rho c_s}, & H < 0, \\[6pt]
+    T_m, & 0 \le H \le \rho L, \\[6pt]
+    T_m + \dfrac{H - \rho L}{\rho c_l}, & H > \rho L.
+  \end{cases}
+  \label{eq:gamma}
+\end{equation}
+Introducing the Kirchhoff potential $K(T) := \int_{T_m}^T k(\tau)\,d\tau$ ($\mathrm{W/m}$) and $\Phi := K \circ \gamma$:
+\begin{equation}
+  \Phi(H) = \begin{cases}
+    \alpha_s H, & H < 0, \\
+    0, & 0 \le H \le \rho L, \\
+    \alpha_l (H - \rho L), & H > \rho L,
+  \end{cases}
+  \label{eq:kirchhoff}
+\end{equation}
+$\Phi$ is continuous, non-decreasing, and globally $\alpha_{\max}$-Lipschitz with $\alpha_{\max} := \max(\alpha_s, \alpha_l)$, while $\Phi \equiv 0$ on $[0, \rho L]$.
+
+\begin{definition}[Interior weak Kirchhoff--Enthalpy solution]
+On $Q = (0, L_x) \times (0, T_{\mathrm{end}})$, $H \in L^\infty(Q)$ satisfies $\partial_t H = \partial_{xx}\Phi(H)$ in the sense of distributions $\mathcal{D}'(Q)$ if for every $\varphi \in C_c^\infty(Q)$,
+\begin{equation}
+  \iint_Q \Big(H\,\partial_t \varphi + \Phi(H)\,\partial_{xx}\varphi\Big)\,dx\,dt = 0.
+  \label{eq:weak-form}
+\end{equation}
+\end{definition}
+
+\begin{theorem}[Distributional equivalence in the sharp-interface class]
+\label{thm:rankine-hugoniot}
+Let $Q$ be partitioned by a $C^1$ interface $\Gamma = \{(s(t), t) \mid t \in (0, T_{\mathrm{end}})\}$ into $Q_l = \{x < s(t)\}$ and $Q_s = \{x > s(t)\}$. Assume $H$ is $C^{2,1}$ up to $\Gamma$ from both sides, with $H > \rho L$ in $Q_l$, $H \le 0$ in $Q_s$ (allowing either strictly subcooled solid $H < 0$ or the one-phase limit $H \equiv 0, T_s \equiv T_m$), and traces $H(s(t)^-, t) = \rho L$, $H(s(t)^+, t) = 0$. Then $H$ satisfies~\eqref{eq:weak-form} if and only if $T = \gamma(H)$ solves~\eqref{eq:heat-l}--\eqref{eq:heat-s} classically on $Q_l, Q_s$ and satisfies the Stefan jump condition~\eqref{eq:stefan-jump} on $\Gamma$.
+\end{theorem}
+
+\begin{proof}
+Let $\varphi \in C_c^\infty(Q)$. Note that $\Phi(H)|_\Gamma = 0$ continuously across $\Gamma$. Using the unnormalized space-time interface parameterization $t \mapsto (s(t), t)$ directly (avoiding mixed space-time units), apply Fubini's theorem and 1D integration by parts:
+\begin{align*}
+  \iint_Q H\,\partial_t \varphi\,dx\,dt
+  &= \int_0^{T_{\mathrm{end}}} \left(\frac{d}{dt}\int_0^{s(t)} H\varphi\,dx + \frac{d}{dt}\int_{s(t)}^{L_x} H\varphi\,dx\right)dt \\
+  &\quad - \iint_{Q_l \cup Q_s} (\partial_t H)\,\varphi\,dx\,dt
+         - \int_0^{T_{\mathrm{end}}} \big(H(s^-, t) - H(s^+, t)\big)\dot{s}(t)\,\varphi(s(t), t)\,dt \\
+  &= -\iint_{Q_l \cup Q_s} (\partial_t H)\,\varphi\,dx\,dt - \int_0^{T_{\mathrm{end}}} \rho L\dot{s}(t)\,\varphi(s(t), t)\,dt,
+\end{align*}
+where the total time derivative integrates to zero because $\varphi \in C_c^\infty(Q)$. Similarly, integrating twice in $x$ for each fixed $t$ and using $\Phi(H)|_{s^\pm} = 0$ and $\partial_x\Phi(H) = k_{l,s}\partial_x T_{l,s}$:
+\[
+  \iint_Q \Phi(H)\,\partial_{xx}\varphi\,dx\,dt
+  = \iint_{Q_l \cup Q_s} (\partial_{xx}\Phi(H))\varphi\,dx\,dt
+  + \int_0^{T_{\mathrm{end}}} \big(-k_l \partial_x T_l(s^-, t) + k_s \partial_x T_s(s^+, t)\big)\varphi(s(t), t)\,dt.
+\]
+Adding the two identities gives
+\begin{align*}
+  \iint_Q \big(H\,\partial_t\varphi + \Phi(H)\,\partial_{xx}\varphi\big)\,dx\,dt
+  &= \iint_{Q_l \cup Q_s} \big(\partial_{xx}\Phi(H) - \partial_t H\big)\varphi\,dx\,dt \\
+  &\quad + \int_0^{T_{\mathrm{end}}} \Big(-k_l \partial_x T_l(s^-, t) + k_s \partial_x T_s(s^+, t) - \rho L\dot{s}(t)\Big)\varphi(s(t), t)\,dt.
+\end{align*}
+Testing against $\varphi$ supported inside $Q_l$ or $Q_s$ yields~\eqref{eq:heat-l}--\eqref{eq:heat-s}; vanishing of the remaining line integral for all $\varphi \in C_c^\infty(Q)$ is equivalent to~\eqref{eq:stefan-jump}.
+\end{proof}
+
+\begin{remark}[Initial-boundary weak formulation and well-posedness]
+Equation~\eqref{eq:weak-form} with compactly supported test functions $\varphi \in C_c^\infty(Q)$ encodes only the interior PDE and jump condition. To specify a well-posed initial-boundary-value problem, one augments~\eqref{eq:weak-form} with initial data $H(\cdot, 0) = H_0 \in L^\infty(\Omega)$ and boundary trace conditions on $\Phi(H) \in L^2(0, T_{\mathrm{end}}; H^1(\Omega))$ (e.g., $\Phi(H)|_{\partial\Omega} = K(T_{\partial\Omega})$ for Dirichlet data or $-\partial_n \Phi(H) = h_{\mathrm{conv}}(T - T_{\mathrm{amb}})$ for Robin cooling). Under compatible bounded data, classical weak theory~\cite{Oleinik1960,Kamenomostskaya1961} establishes a unique weak solution $H \in L^\infty(Q) \cap C([0, T_{\mathrm{end}}]; L^1(\Omega))$ satisfying $L^1$-contraction and comparison principles.
+\end{remark}
+
+\section{Discrete Conservation Theory: Kirchhoff--Enthalpy vs.\ AHC}
+
+Partition $[0, L_x]$ into $N \ge 1$ uniform cells of width $\Delta x = L_x / N$ with centers $x_i = (i + \tfrac{1}{2})\Delta x$ and discrete heat fluxes ($\mathrm{W/m}^2$):
+\begin{equation}
+  q_{-1/2} := \frac{2(\Phi_L - \Phi(H_0))}{\Delta x}, \quad
+  q_{i+1/2} := -\frac{\Phi(H_{i+1}) - \Phi(H_i)}{\Delta x}, \quad
+  q_{N-1/2} := \frac{2(\Phi(H_{N-1}) - \Phi_R)}{\Delta x}.
+  \label{eq:fvm-flux}
+\end{equation}
+The explicit ($\theta = 0$) and implicit ($\theta = 1$) Kirchhoff--Enthalpy FVM schemes read
+\begin{equation}
+  H_i^{n+1} - H_i^n = \frac{\Delta t}{\Delta x}\big(q_{i-1/2}^{n+\theta} - q_{i+1/2}^{n+\theta}\big), \qquad i = 0, \dots, N-1.
+  \label{eq:enth-fvm}
+\end{equation}
+
+\begin{theorem}[Discrete energy conservation, monotonicity, and $\ell^1$-contraction]
+\label{thm:enthalpy-discrete}
+Let $\alpha_{\max} = \max(\alpha_s, \alpha_l)$ and $\lambda_r := \Delta t/\Delta x^2$.
+\begin{enumerate}
+  \item[(i)] \emph{Discrete First Law:} Any exact discrete solution of~\eqref{eq:enth-fvm} (for $\theta = 0$ or $\theta = 1$, and any $\Delta x, \Delta t > 0$) satisfies the area-specific energy balance ($\mathrm{J/m}^2$):
+  \begin{equation}
+    \Delta x \sum_{i=0}^{N-1}\big(H_i^M - H_i^0\big) = \sum_{n=0}^{M-1} \Delta t\,\big(q_{-1/2}^{n+\theta} - q_{N-1/2}^{n+\theta}\big).
+    \label{eq:discrete-first-law}
+  \end{equation}
+  (In numerical implementations of the implicit scheme $\theta = 1$, the actual balance error is governed by the nonlinear algebraic residual tolerance; convergence must be enforced at every step.)
+  \item[(ii)] \emph{Order preservation and $\ell^1$-contraction (explicit):} Under the sharp half-cell Dirichlet CFL condition
+  \begin{equation}
+    \alpha_{\max}\frac{\Delta t}{\Delta x^2} \le \frac{1}{c_{\max}}, \qquad
+    c_{\max} := \begin{cases} 4, & N = 1, \\ 3, & N \ge 2, \end{cases}
+    \label{eq:cfl}
+  \end{equation}
+  (relaxing to $c_{\max} = 2$ for purely interior/Neumann cells), the explicit update map $G : \mathbb{R}^N \to \mathbb{R}^N$ in~\eqref{eq:enth-fvm} is \emph{order-preserving} ($H \ge \tilde{H} \implies G(H) \ge G(\tilde{H})$ componentwise, not strictly so when equality holds in~\eqref{eq:cfl} or on the mushy plateau) and satisfies the discrete $\ell^1$-contraction
+  \begin{equation}
+    \sum_{i=0}^{N-1} |G_i(H) - G_i(\tilde{H})| \le \sum_{i=0}^{N-1} |H_i - \tilde{H}_i|
+    \label{eq:l1-contraction}
+  \end{equation}
+  for any $H, \tilde{H} \in \mathbb{R}^N$ sharing the same boundary potentials $(\Phi_L, \Phi_R)$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+(i) Multiplying~\eqref{eq:enth-fvm} by $\Delta x$ and summing over $i = 0, \dots, N-1$ cancels all interior fluxes $q_{i+1/2}^{n+\theta}$ telescopically; summing over $n = 0, \dots, M-1$ yields~\eqref{eq:discrete-first-law}.
+
+(ii) Write $G_i(H) = H_i - c_i\lambda_r\Phi(H_i) + R_i(H)$, where $R_i(H)$ is a non-negative linear combination of neighbor potentials $\Phi(H_j)$ and boundary potentials, with $c_0 = 4$ for $N = 1$, and $c_i = 2$ (interior), $c_0 = c_{N-1} = 3$ (boundary) for $N \ge 2$. Since $\Phi$ is non-decreasing and globally $\alpha_{\max}$-Lipschitz, any $b \ge a$ satisfies $0 \le \Phi(b) - \Phi(a) \le \alpha_{\max}(b - a)$. Thus for $H \ge \tilde{H}$ componentwise,
+\[
+  \big(H_i - c_i\lambda_r \Phi(H_i)\big) - \big(\tilde{H}_i - c_i\lambda_r \Phi(\tilde{H}_i)\big)
+  \ge (1 - c_i\lambda_r\alpha_{\max})(H_i - \tilde{H}_i) \ge 0
+\]
+under~\eqref{eq:cfl}, and neighbor increments $\lambda_r(\Phi(H_j) - \Phi(\tilde{H}_j)) \ge 0$, establishing $G(H) \ge G(\tilde{H})$. Setting $U = \max(H, \tilde{H})$, $V = \min(H, \tilde{H})$ gives $G(V) \le G(H), G(\tilde{H}) \le G(U)$, so $|G_i(H) - G_i(\tilde{H})| \le G_i(U) - G_i(V)$. Applying~\eqref{eq:discrete-first-law} to $U$ and $V$ with identical $(\Phi_L, \Phi_R)$ yields
+\[
+  \sum_{i=0}^{N-1} |G_i(H) - G_i(\tilde{H})|
+  \le \sum_{i=0}^{N-1}(U_i - V_i) - 2\lambda_r\Big[(\Phi(U_0) - \Phi(V_0)) + (\Phi(U_{N-1}) - \Phi(V_{N-1}))\Big]
+  \le \sum_{i=0}^{N-1}|H_i - \tilde{H}_i|. \qedhere
+\]
+\end{proof}
+
+By contrast, \textbf{Apparent Heat Capacity (AHC)} regularizes the phase transition over $[T_m - \varepsilon, T_m + \varepsilon]$ via a fixed-shape $C^2(\mathbb{R})$ non-decreasing profile $f_\varepsilon(T) = \psi((T - T_m)/\varepsilon)$ ($\psi \in C^2(\mathbb{R})$, $\psi(u) = 0$ for $u \le -1$, $\psi(u) = 1$ for $u \ge 1$, e.g.\ the compact raised-cosine), with $c_{\mathrm{app}}(T) := c_s + (c_l - c_s)f_\varepsilon(T) + L f_\varepsilon'(T) \in C^1(\mathbb{R})$ and smooth volumetric enthalpy $H_\varepsilon(T) := \int_{T_m-\varepsilon}^T \rho c_{\mathrm{app}}(\tau)\,d\tau \in C^2(\mathbb{R})$. Uncorrected lagged AHC freezes $c_{\mathrm{app}}$ at $T_i^n$ and updates temperature with any conservative discrete face heat fluxes $q_{i\pm 1/2}^{n+\theta}$ (specifically harmonic-mean variable-conductivity fluxes in our benchmark implementation, rather than the Kirchhoff flux~\eqref{eq:fvm-flux}):
+\begin{equation}
+  \rho c_{\mathrm{app}}(T_i^n)\frac{T_i^{n+1} - T_i^n}{\Delta t} = \frac{q_{i-1/2}^{n+\theta} - q_{i+1/2}^{n+\theta}}{\Delta x}.
+  \label{eq:ahc-step}
+\end{equation}
+(Note that replacing $c_{\mathrm{app}}(T_i^n)$ by the exact \emph{secant} heat capacity $c_{\mathrm{sec}} = (H_\varepsilon(T_i^{n+1}) - H_\varepsilon(T_i^n))/(\rho(T_i^{n+1} - T_i^n))$ restores the discrete chain rule and discrete energy conservation~\cite{Tubini2021,KonigHaagen2023}, as verified in our matched secant AHC baseline below.)
+
+\begin{theorem}[Exact discrete energy defect of uncorrected lagged AHC]
+\label{thm:ahc-defect}
+Let $T^0, \dots, T^M$ be generated by~\eqref{eq:ahc-step}, and define the local volumetric energy defect ($\mathrm{J/m}^3$)
+\begin{equation}
+  E_{\mathrm{defect}, i}^n := \big(H_\varepsilon(T_i^{n+1}) - H_\varepsilon(T_i^n)\big) - \rho c_{\mathrm{app}}(T_i^n)\big(T_i^{n+1} - T_i^n\big).
+  \label{eq:ahc-local-defect}
+\end{equation}
+Then:
+\begin{enumerate}
+  \item[(i)] The global area-specific energy residual ($\mathrm{J/m}^2$) equals the exact space-time sum of local defects:
+  \begin{equation}
+    \Delta x \sum_{i=0}^{N-1}\big(H_\varepsilon(T_i^M) - H_\varepsilon(T_i^0)\big)
+    - \sum_{n=0}^{M-1}\Delta t\,\big(q_{-1/2}^{n+\theta} - q_{N-1/2}^{n+\theta}\big)
+    = \sum_{n=0}^{M-1}\sum_{i=0}^{N-1} \Delta x\, E_{\mathrm{defect}, i}^n.
+    \label{eq:ahc-global-defect}
+  \end{equation}
+  Here $E_{\mathrm{defect}, i}^n > 0$ corresponds to \emph{spurious stored-energy gain} (when melting jumps across the latent peak), while $E_{\mathrm{defect}, i}^n < 0$ corresponds to \emph{spurious stored-energy loss} (e.g.\ reverse crossing during cooling); opposite-signed cell/step defects may cancel in the global sum, so both signed and absolute defect totals $\sum \Delta x\,|E_{\mathrm{defect}, i}^n|$ should be audited.
+  \item[(ii)] \emph{Single-step band crossing:} If a cell crosses $[T_m - \varepsilon, T_m + \varepsilon]$ in one heating step ($T_i^n \le T_m - \varepsilon$ and $T_i^{n+1} \ge T_m + \varepsilon$) with symmetric $\psi$ ($\psi(u) + \psi(-u) = 1$), then $c_{\mathrm{app}}(T_i^n) = c_s$ and
+  \begin{equation}
+    E_{\mathrm{defect}, i}^n = +\rho L + \rho(c_l - c_s)(T_i^{n+1} - T_m),
+  \end{equation}
+  which reduces to $+\rho L$ when $|c_l - c_s|\,|T_i^{n+1} - T_m| \ll L$.
+  \item[(iii)] \emph{Curvature scaling as $\varepsilon \to 0$:} Writing $u = (T - T_m)/\varepsilon$, since $H_\varepsilon \in C^2(\mathbb{R})$ with $H_\varepsilon''(T) = \rho (c_l - c_s)\psi'(u)/\varepsilon + \rho L \psi''(u)/\varepsilon^2$, Taylor's theorem gives $E_{\mathrm{defect}, i}^n = \frac{1}{2}H_\varepsilon''(\xi_i^n)(\Delta T_i^n)^2$ with $\|H_\varepsilon''\|_\infty = \mathcal{O}(\rho L / \varepsilon^2)$ for fixed shape $\psi$. Keeping single-step defect small relative to $\rho L$ therefore motivates the local step-size heuristic $|\Delta T_i^n| \ll \varepsilon$ (i.e.\ $\Delta t \ll \varepsilon / |\partial_t T|_{\max}$).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Multiplying~\eqref{eq:ahc-step} by $\Delta x\,\Delta t$, substituting $\rho c_{\mathrm{app}}(T_i^n)(T_i^{n+1} - T_i^n) = H_\varepsilon(T_i^{n+1}) - H_\varepsilon(T_i^n) - E_{\mathrm{defect}, i}^n$, and telescoping interior fluxes yields~\eqref{eq:ahc-global-defect}. For~(ii), symmetry of $\psi$ gives $\int_{T_m-\varepsilon}^{T_m+\varepsilon} f_\varepsilon(\tau)\,d\tau = \varepsilon$, so $H_\varepsilon(T_i^{n+1}) - H_\varepsilon(T_i^n) = \rho c_s(T_m - T_i^n) + \rho L + \rho c_l(T_i^{n+1} - T_m)$, from which subtracting $\rho c_s(T_i^{n+1} - T_i^n)$ yields the exact identity. Part~(iii) follows immediately from $H_\varepsilon'(T) = \rho c_{\mathrm{app}}(T)$ and the chain rule on $f_\varepsilon(T) = \psi((T - T_m)/\varepsilon)$.
+\end{proof}
+
+\section{Structural Limitations of the Equilibrium Enthalpy Model}
+
+\subsection{Voller staircase artifacts vs.\ Landau front-tracking}
+
+While cell $i$ melts ($0 < H_i(t) < \rho L$), $\Phi'(H_i) = 0$ pins $T_i(t) \equiv T_m$, causing periodic plateaus in local fixed-grid temperature histories (\textbf{Voller staircase artifacts}). For 1D/quasi-1D sharp fronts $s(t) \in (0, L_x)$, the \textbf{Landau transformation} $\xi = x/s(t) \in [0, 1]$ and $\eta = (x - s(t))/(L_x - s(t)) \in [0, 1]$ fixes the interface permanently at $\xi = 1, \eta = 0$:
+\begin{align}
+  \frac{\partial T_l}{\partial t} &= \frac{\alpha_l}{s^2}\frac{\partial^2 T_l}{\partial \xi^2} + \frac{\xi \dot{s}}{s}\frac{\partial T_l}{\partial \xi}, \qquad
+  \frac{\partial T_s}{\partial t} = \frac{\alpha_s}{(L_x - s)^2}\frac{\partial^2 T_s}{\partial \eta^2} + \frac{(1 - \eta)\dot{s}}{L_x - s}\frac{\partial T_s}{\partial \eta}, \label{eq:landau-pde}\\
+  \rho L \dot{s}(t) &= -\frac{k_l}{s}\left.\frac{\partial T_l}{\partial \xi}\right|_{\xi=1} + \frac{k_s}{L_x - s}\left.\frac{\partial T_s}{\partial \eta}\right|_{\eta=0}. \label{eq:landau-stefan}
+\end{align}
+Second-order central differences with 3-point one-sided interface derivatives and converged predictor--corrector Crank--Nicolson stepping achieve clean $\mathcal{O}(N^{-2})$ spatial accuracy in both $s(t)$ and $T(x, t)$ without staircase oscillations~\cite{Klimes2018}.
+
+\subsection{Monotonicity obstruction under passive equilibrium cooling}
+
+Salt hydrates such as $\mathrm{CH_3COONa\cdot 3H_2O}$ ($T_m \approx 58\,^\circ\mathrm{C}$) exhibit significant supercooling followed by recalescence ($\partial_t T > 0$ despite outward heat loss)~\cite{Sandnes2006}.
+
+\begin{theorem}[Monotonicity obstruction of passive equilibrium enthalpy cooling]
+\label{thm:supercooling-obstruction}
+Consider the equilibrium constitutive law~\eqref{eq:gamma} with $f_l = \operatorname{clip}(H/(\rho L), 0, 1)$:
+\begin{enumerate}
+  \item[(i)] No state $(x, t)$ can simultaneously satisfy $T(x, t) < T_m$ and $f_l(x, t) = 1$.
+  \item[(ii)] Consider \emph{passive, source-free} 1D conduction governed by the Kirchhoff--Enthalpy FVM~\eqref{eq:enth-fvm} (under CFL~\eqref{eq:cfl}) on $(0, L_x)$ with adiabatic right boundary ($q_{N-1/2} = 0$) and constant convective Robin cooling $q_{-1/2} = h_{\mathrm{conv}}(T_{\mathrm{amb}} - T_{\mathrm{wall}})$ at $x = 0$ ($h_{\mathrm{conv}} > 0$, $T_{\mathrm{amb}} < T_{\mathrm{init}}$), starting from spatially uniform liquid $H^0 \equiv H_{\mathrm{init}}\mathbf{1}$ ($H_{\mathrm{init}} > \rho L$). Then the constant state $H^0$ is a discrete supersolution ($G(H^0) \le H^0$), and consequently $n \mapsto H_i^n$ and $n \mapsto T_i^n = \gamma(H_i^n)$ are non-increasing at every cell $i$ for all integer steps $n \ge 0$. Thus recalescence is impossible. (The continuous weak PDE counterpart follows similarly from resolvent comparison for the Crandall--Liggett semigroup~\cite{CrandallLiggett1971}, yielding $t \mapsto T(x, t)$ non-increasing a.e.\ in $x$.)
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Part~(i) is immediate from~\eqref{eq:gamma}: $T = \gamma(H) < T_m \implies H < 0 \implies f_l = 0$.
+
+For~(ii), we first verify that the constant initial vector $H^0 = H_{\mathrm{init}}\mathbf{1}$ is a discrete supersolution (note that global heat loss plus order preservation alone is \emph{insufficient} without verifying $G(H^0) \le H^0$, as shown by non-passive coupled systems). For uniform $H^0$, every cell shares $\Phi(H_{\mathrm{init}}) = \alpha_l(H_{\mathrm{init}} - \rho L) > 0$, so all interior fluxes $q_{i+1/2}(H^0) = 0$ and the adiabatic right flux $q_{N-1/2}(H^0) = 0$. At the cooled left wall, the Robin--Kirchhoff balance
+\[
+  q_{-1/2}(H_0) = h_{\mathrm{conv}}(T_{\mathrm{amb}} - T_{\mathrm{wall}}) = \frac{2\big(K(T_{\mathrm{wall}}) - \Phi(H_0)\big)}{\Delta x}
+\]
+determines $T_{\mathrm{wall}} \in (T_{\mathrm{amb}}, T_{\mathrm{init}})$ uniquely at $H_0 = H_{\mathrm{init}}$, giving $q_{-1/2}(H_{\mathrm{init}}) < 0$. Hence $(G(H^0))_0 = H_{\mathrm{init}} + (\Delta t/\Delta x)q_{-1/2}(H_{\mathrm{init}}) < H_{\mathrm{init}}$ and $(G(H^0))_i = H_{\mathrm{init}}$ for $i \ge 1$, proving $G(H^0) \le H^0$ componentwise.
+
+Next, to verify that $G$ is order-preserving under~\eqref{eq:cfl}, differentiate the piecewise-linear Robin--Kirchhoff relation with respect to $\Phi(H_0)$:
+\[
+  \frac{\partial q_{-1/2}}{\partial \Phi(H_0)} = -\frac{2}{\Delta x}\frac{h_{\mathrm{conv}}}{h_{\mathrm{conv}} + 2k(T_{\mathrm{wall}})/\Delta x} \in \left(-\frac{2}{\Delta x},\, 0\right).
+\]
+Because $q_{-1/2}$ depends on cell-0 enthalpy $H_0$ solely through $\Phi(H_0)$, $q_{-1/2}(H_0)$ is \emph{non-increasing} (constant on the mushy plateau $[0, \rho L]$) and satisfies $0 \le q_{-1/2}(a) - q_{-1/2}(b) \le \frac{2}{\Delta x}(\Phi(b) - \Phi(a)) \le \frac{2\alpha_{\max}}{\Delta x}(b - a)$ for all $b \ge a$. Combining this boundary slope bound with the interior flux term yields $(G_0(b) - G_0(a)) \ge (1 - 3\lambda_r \alpha_{\max})(b - a) \ge 0$ for $N \ge 2$ (and $1 - 2\lambda_r\alpha_{\max} \ge 0$ for $N = 1$) under~\eqref{eq:cfl}. Thus $G$ is order-preserving and time-autonomous; induction gives $H^{n+1} = G^n(G(H^0)) \le G^n(H^0) = H^n$ for all $n \ge 0$. Since $\gamma$ is non-decreasing, $T_i^{n+1} = \gamma(H_i^{n+1}) \le \gamma(H_i^n) = T_i^n$ at every cell $i$.
+\end{proof}
+
+To demonstrate recalescence conservatively and \emph{independently of mesh size}, we decouple solid fraction $\phi \in [0, 1]$ from temperature using a constant effective specific heat $c_{\mathrm{eff}} := \frac{1}{2}(c_s + c_l)$ and an irreversible one-sided Fisher--KPP-type reaction--diffusion operator:
+\begin{align}
+  H(T, \phi) &= \rho c_{\mathrm{eff}}(T - T_m) + \rho L(1 - \phi), \qquad
+  \frac{\partial H}{\partial t} = \frac{\partial}{\partial x}\!\left(k(\phi)\frac{\partial T}{\partial x}\right), \label{eq:neq-energy}\\
+  \frac{\partial \phi}{\partial t} &= \kappa_{\mathrm{kin}}(T_m - T)_+(1 - \phi)\big(\phi + \phi_{\mathrm{seed}}\mathbf{1}_{T \le T_{\mathrm{nuc}}}\big) + D_\phi \mathbf{1}_{T < T_m}\left(\frac{\partial^2 \phi}{\partial x^2}\right)_+, \label{eq:neq-phi}
+\end{align}
+where $\kappa_{\mathrm{kin}}$ has units $\mathrm{K^{-1}\,s^{-1}}$ and $D_\phi$ ($\mathrm{m^2\,s^{-1}}$) controls crystallization propagation. The positive-part truncation $(\partial_{xx}\phi)_+$ enforces irreversible solidification (preventing unphysical remelting at the cooled wall) while preserving the convex leading-edge front-speed scaling $v \sim 2\sqrt{D_\phi \kappa_{\mathrm{kin}}(T_m - T)}$, paired with an enthalpy-projection cap preventing sub-step overshoot above $T_m$.
+
+\subsection{Density jump and mushy-zone constant $A_{\mathrm{mush}}$}
+\label{sec:density-mush}
+
+When $\rho_s \neq \rho_l$ and the solid phase is stationary, interfacial mass conservation induces a normal liquid velocity $v_{l,n} = (1 - \rho_s/\rho_l)\dot{s}(t)$~\cite{Alexiades1993}, omitted by constant-density enthalpy solvers. In 2D/3D enthalpy--porosity CFD~\cite{Voller1987}, Carman--Kozeny damping uses an empirical constant $A_{\mathrm{mush}}$ whose impact on predicted melting time depends strongly on mushy-zone thickness, Rayleigh number, and grid resolution~\cite{Kheirabadi2015,Ebrahimi2019}---sufficiently resolved isothermal benchmarks can show reduced sensitivity, whereas convection-dominated mushy configurations require careful calibration.
+
+\section{Quantitative Numerical Verification and Scoped Selection Guide}
+
+All 1D melting benchmarks use n-octadecane parameters ($\rho = 800\,\mathrm{kg/m}^3$, $c_s = 1800$, $c_l = 2200\,\mathrm{J/(kg\cdot K)}$, $k_s = 0.35$, $k_l = 0.15\,\mathrm{W/(m\cdot K)}$, $L = 200\,\mathrm{kJ/kg}$, $T_m = 28\,^\circ\mathrm{C}$, $T_w = 48\,^\circ\mathrm{C}$, $T_0 = 18\,^\circ\mathrm{C}$), yielding $\mathrm{Ste}_l = 0.22$, $\mathrm{Ste}_s = 0.09$, and $\lambda^* = 0.2762158042246125$ (Stefan jump residual $3.41\times 10^{-13}\,\mathrm{W/m}^2$). Simulations run on $L_x = 30\,\mathrm{mm}$ from $t_0 = 40\,\mathrm{s}$ ($s_0 = 1.020\,\mathrm{mm}$) to $t_{\mathrm{end}} = 1040\,\mathrm{s}$ ($s^* = 5.201\,\mathrm{mm}$).
+
+Figure~\ref{fig:neumann} compares temperature profiles, front trajectories, and local probe histories at $N = 48$, contrasting uncorrected lagged AHC against matched secant conservative AHC, Kirchhoff--Enthalpy, and Landau front-tracking. Figure~\ref{fig:convergence} reports fixed fine-step ($\Delta t = 1.0\,\mathrm{s}$) spatial convergence up to $N = 640$ together with 3-run median Python timings. Note two subtleties in Figure~\ref{fig:convergence}: (i)~Backward Euler (Kirchhoff--Enthalpy and secant AHC) is compared against second-order Crank--Nicolson (Landau) at the same fixed $\Delta t = 1.0\,\mathrm{s}$; and (ii)~fixed-grid Kirchhoff--Enthalpy exhibits a non-monotone jump in final-time $L^2_x$ temperature error from $4.95\times 10^{-3}\,\mathrm{K}$ ($N = 320$) to $8.77\times 10^{-3}\,\mathrm{K}$ ($N = 640$) due to mushy-cell phase alignment of $s^*(t_{\mathrm{end}})$ relative to cell centers (so panel~(b) reports its 5-grid log-log fit slope $-1.42$). Figure~\ref{fig:conservation} verifies Theorems~\ref{thm:enthalpy-discrete} and~\ref{thm:ahc-defect} across $\Delta t \in [0.5, 40]\,\mathrm{s}$.
+
+For the supercooling comparison in Figure~\ref{fig:supercooling}, both the equilibrium Kirchhoff baseline and the non-equilibrium model~\eqref{eq:neq-energy}--\eqref{eq:neq-phi} use nominal $\mathrm{CH_3COONa\cdot 3H_2O}$ parameters ($\rho = 1350\,\mathrm{kg/m}^3$, $c_s = 1900$, $c_l = 2900\,\mathrm{J/(kg\cdot K)}$, $k_s = 0.60$, $k_l = 0.40\,\mathrm{W/(m\cdot K)}$, $L = 264\,\mathrm{kJ/kg}$, $T_m = 58\,^\circ\mathrm{C}$) with shared effective specific heat $c_{\mathrm{eff}} = \frac{1}{2}(c_s + c_l) = 2400\,\mathrm{J/(kg\cdot K)}$, slab thickness $L_x = 15\,\mathrm{mm}$, uniform $T_{\mathrm{init}} = 68\,^\circ\mathrm{C}$, convective cooling $T_{\mathrm{amb}} = 20\,^\circ\mathrm{C}$, $h_{\mathrm{conv}} = 40\,\mathrm{W/(m^2\cdot K)}$, and $\phi_{\mathrm{seed}} = 10^{-3}$. Table~\ref{tab:regime} synthesizes these findings into a scoped modeling guide.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{../figures/fig1_neumann_comparison.png}
+  \caption{Matched 1D Neumann comparison ($N = 48$, $t = 1040\,\mathrm{s}$): (a--b)~in a coarse-step stress test ($\varepsilon = 0.15\,\mathrm{K}, \Delta t = 12.5\,\mathrm{s}$), uncorrected lagged AHC incurs $+153.8\%$ spurious stored-energy gain ($+2.66\,\mathrm{mm}$ front overshoot; reducing $\Delta t$ to $0.5\,\mathrm{s}$ lowers this to $4.68\%$, and $\varepsilon = 0.5\,\mathrm{K}, \Delta t = 0.5\,\mathrm{s}$ to $0.58\%$), whereas matched \emph{secant conservative AHC} on the exact same $\varepsilon$ and $\Delta t$ restores $4.14\times 10^{-13}$ conservation and cuts front error $23\times$ to $0.116\,\mathrm{mm}$; (c)~Voller staircase at $x = 2.81\,\mathrm{mm}$ vs.\ smooth exact agreement of Landau front-tracking.}
+  \label{fig:neumann}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{../figures/fig2_convergence_order.png}
+  \caption{Fixed fine time-step ($\Delta t = 1.0\,\mathrm{s}$) spatial convergence: (a)~front error up to $N = 640$ shows Landau achieving last-pair order $2.01$ ($3.27\times 10^{-5}$ at $192$ DOFs) while Kirchhoff--Enthalpy approaches asymptotic first order ($1.10$ on $320 \to 640$, $2.43\times 10^{-4}$ at $N = 640$); (b)~$L^2_x$ temperature error (Landau order $2.01$, $1.12\times 10^{-4}\,\mathrm{K}$ vs.\ Kirchhoff--Enthalpy $8.77\times 10^{-3}\,\mathrm{K}$ at $N = 640$, with 5-grid fit slope $-1.42$ due to cell-phase oscillation); (c)~3-run median Python runtime at fixed $\Delta t = 1.0\,\mathrm{s}$ illustrating accuracy-vs-cost trade-offs on this 1D problem.}
+  \label{fig:convergence}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.78\textwidth]{../figures/fig3_energy_conservation.png}
+  \caption{Verification of Theorems~\ref{thm:enthalpy-discrete} and~\ref{thm:ahc-defect} across $\Delta t \in [0.5, 40]\,\mathrm{s}$ ($N = 80$): converged implicit Kirchhoff--Enthalpy ($2.5\times 10^{-16}\text{--}9.8\times 10^{-16}$) and secant conservative AHC ($1.1\times 10^{-14}\text{--}5.5\times 10^{-13}$) preserve the discrete First Law, whereas uncorrected lagged AHC exhibits $0.34\%\text{--}347\%$ net global residual magnitude (and up to $30.8\%$ absolute local defect sum at $\varepsilon = 1.0\,\mathrm{K}, \Delta t = 40\,\mathrm{s}$, where net global residual magnitude is only $8.3\%$ due to internal cancellation).}
+  \label{fig:conservation}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.96\textwidth]{../figures/fig4_supercooling_recalescence.png}
+  \caption{Phenomenological cooling comparison using $\mathrm{CH_3COONa\cdot 3H_2O}$ nominal properties ($T_m = 58\,^\circ\mathrm{C}$, prescribed nucleation threshold $T_{\mathrm{nuc}} = 43\,^\circ\mathrm{C}$, $\kappa_{\mathrm{kin}} = 0.02\,\mathrm{K^{-1}\,s^{-1}}$, $D_\phi = 2.5\times 10^{-7}\,\mathrm{m^2\,s^{-1}}$): (a)~order-preserving Kirchhoff equilibrium cooling decays monotonically, while Fisher--KPP captures supercooling and recalescence at $10^{-15}$ energy conservation; (b)~mesh convergence ($N = 40, 80, 160$) at fixed probe $x = 3\,\mathrm{mm}$ ($+9.35 \to +9.11 \to +8.99\,\mathrm{K}$; wall $x = 0$: $+13.92 \to +13.83 \to +13.77\,\mathrm{K}$). Independent experimental calibration is still required for quantitative prediction of real salt hydrates~\cite{Sandnes2006}.}
+  \label{fig:supercooling}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \caption{Scoped PCM modeling guide grounded in the present 1D analysis and cited literature.}
+  \label{tab:regime}
+  \begin{tabular}{@{}
+    >{\raggedright\arraybackslash}p{3.3cm}
+    >{\raggedright\arraybackslash}p{3.2cm}
+    >{\raggedright\arraybackslash}p{3.7cm}
+    >{\raggedright\arraybackslash}p{3.7cm}@{}}
+    \toprule
+    \textbf{Problem Regime} & \textbf{Candidate Models} & \textbf{Role of Enthalpy Method} & \textbf{Key Mathematical / Physical Criterion} \\
+    \midrule
+    1D / quasi-1D sharp front (slabs, tubes, capsules) & \textbf{Landau Front-Tracking} vs.\ Kirchhoff--Enthalpy & Viable baseline, but Voller staircase and $\mathcal{O}(N^{-1})$ fine-grid rate lag Landau's $\mathcal{O}(N^{-2})$ & Fixed-$\Delta t$ benchmark shows $7.4\times$ lower front error at $192$ vs.\ $640$ DOFs \\
+    Equilibrium macro-scale storage / complex topology & \textbf{Conservative Enthalpy} or \textbf{Secant/Corrected AHC} & Strong engineering starting point for heat-storage & Exact discrete First Law up to solver tolerance; calibrate $A_{\mathrm{mush}}$ if convective~\cite{Ebrahimi2019} \\
+    Broad mushy-zone PCM (smooth DSC curve) & \textbf{Secant/Corrected AHC} or Enthalpy & Comparable; uncorrected lagged AHC needs $|\Delta T| \ll \varepsilon$ & Audit signed \& absolute defects (Theorem~\ref{thm:ahc-defect})~\cite{Tubini2021,KonigHaagen2023} \\
+    Supercooling \& recalescence (e.g.\ salt hydrates) & \textbf{Non-Equilibrium $(T, \phi)$} Kinetic / Phase-Field & Single-valued equilibrium $H(T)$ cannot represent supercooling & Theorem~\ref{thm:supercooling-obstruction}; requires phase state $\phi$ \& experimental kinetics~\cite{Sandnes2006} \\
+    Micro-scale curvature / dendrite growth & \textbf{Phase-Field / Level-Set} + AMR & Equilibrium enthalpy lacks Gibbs--Thomson shift $\Delta T_{\mathrm{GT}} = \frac{\sigma T_m}{\rho L}\kappa$ & Capillary length scale must be resolved explicitly \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Conclusion}
+
+Fixed-grid conservative enthalpy formulations are a solid engineering starting point for near-equilibrium phase-change problems where total thermal storage and topological flexibility are primary goals, and they cleanly avoid the non-conservative defects of uncorrected lagged AHC (which can also be eliminated by secant/corrected AHC). Nevertheless, our 1D proofs and benchmarks show that enthalpy is not universally optimal: on smooth 1D sharp-interface problems, boundary-immobilized Landau front-tracking achieves clean second-order spatial convergence in both front location and $L^2_x$ temperature without staircase artifacts; and under supercooling and recalescence, passive equilibrium enthalpy models face a strict comparison-principle obstruction that requires adding an independent phase-state or thermal-history variable.
+
+\begin{thebibliography}{15}
+\bibitem{Crank1984}
+J.~Crank, \emph{Free and Moving Boundary Problems}, Clarendon Press, Oxford, 1984.
+\bibitem{Alexiades1993}
+V.~Alexiades and A.~D.~Solomon, \emph{Mathematical Modeling of Melting and Freezing Processes}, Hemisphere Publishing, 1993.
+\bibitem{Oleinik1960}
+O.~A.~Oleinik, \emph{A method of solution of the general Stefan problem}, Soviet Math.\ Dokl.\ \textbf{1} (1960), 1350--1354.
+\bibitem{Kamenomostskaya1961}
+S.~L.~Kamenomostskaya, \emph{On Stefan's problem}, Mat.\ Sb.\ \textbf{53}(95) (1961), 489--514.
+\bibitem{CrandallLiggett1971}
+M.~G.~Crandall and T.~M.~Liggett, \emph{Generation of semi-groups of nonlinear transformations on general Banach spaces}, Amer.\ J.\ Math.\ \textbf{93}(2) (1971), 265--298.
+\bibitem{Voller1987}
+V.~R.~Voller and C.~Prakash, \emph{A fixed grid numerical modelling methodology for convection-diffusion mushy region phase-change problems}, Int.\ J.\ Heat Mass Transfer \textbf{30}(8) (1987), 1709--1719.
+\bibitem{Voller1990}
+V.~R.~Voller, C.~R.~Swaminathan, and B.~G.~Thomas, \emph{Fixed grid techniques for phase change problems: A review}, Int.\ J.\ Numer.\ Methods Eng.\ \textbf{30}(4) (1990), 875--898.
+\bibitem{Tubini2021}
+N.~Tubini, S.~Gruber, and R.~Rigon, \emph{A method for solving heat transfer with phase change in ice or soil that allows for large time steps while guaranteeing energy conservation}, The Cryosphere \textbf{15} (2021), 2541--2568.
+\bibitem{KonigHaagen2023}
+A.~K\"onig-Haagen and G.~Diarce, \emph{Comparison of corrected and uncorrected enthalpy methods for solving conduction-driven solid/liquid phase change problems}, Energies \textbf{16}(1) (2023), 449.
+\bibitem{Klimes2018}
+L.~Klime\v{s}, T.~Mauder, P.~Charv\'at, and J.~\v{S}t\v{e}tina, \emph{Front tracking in modelling of latent heat thermal energy storage: Assessment of accuracy and efficiency, benchmarking and GPU-based acceleration}, Energy \textbf{155} (2018), 297--311.
+\bibitem{Kheirabadi2015}
+A.~C.~Kheirabadi and D.~Groulx, \emph{The effect of the mushy-zone constant on simulated phase change heat transfer}, Proc.\ CHT-15 (2015), 528--549.
+\bibitem{Ebrahimi2019}
+A.~Ebrahimi, C.~R.~Kleijn, and I.~M.~Richardson, \emph{Sensitivity of numerical predictions to the permeability coefficient in simulations of melting and solidification using the enthalpy-porosity method}, Energies \textbf{12}(22) (2019), 4360.
+\bibitem{Sandnes2006}
+B.~Sandnes and J.~Rekstad, \emph{Supercooling salt hydrates: Stored enthalpy as a function of temperature}, Solar Energy \textbf{80}(5) (2006), 616--625.
+\bibitem{FluentGuide}
+ANSYS, Inc., \emph{ANSYS Fluent Theory Guide: Solidification and Melting}, Release Documentation.
+\bibitem{OpenFOAMDoc}
+OpenCFD Ltd., \emph{OpenFOAM Source Documentation: \texttt{solidificationMeltingSource}}, Release Documentation.
+\end{thebibliography}
+
+\end{document}
