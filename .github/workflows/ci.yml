@@ -35,3 +35,20 @@ jobs:
           test -f figures/fig3_energy_conservation.png
           test -f figures/fig4_supercooling_recalescence.png
           test -f figures/benchmark_summary.json
+
+  lean-verify:
+    name: Lean 4 Formal Verification (Zero Sorry)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install elan & Lean toolchain
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build and verify Lean 4 proofs
+        working-directory: lean
+        run: |
+          lake build

@@ -24,6 +24,11 @@ class PCMMaterial:
     L: float  # Latent heat of fusion [J / kg]
     T_m: float  # Equilibrium melting temperature [K]
 
+    def __post_init__(self) -> None:
+        for field_name in ("rho", "c_s", "c_l", "k_s", "k_l", "L"):
+            if getattr(self, field_name) <= 0.0:
+                raise ValueError(f"Material parameter {field_name} must be strictly positive.")
+
     @property
     def alpha_s(self) -> float:
         """Solid thermal diffusivity k_s / (rho * c_s) [m^2 / s]."""

@@ -1,0 +1,9 @@
+name = "PcmEnthalpy"
+version = "1.0.0"
+defaultTargets = ["PcmEnthalpy", "Verify"]
+
+[[lean_lib]]
+name = "PcmEnthalpy"
+
+[[lean_lib]]
+name = "Verify"

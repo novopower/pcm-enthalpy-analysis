@@ -30,7 +30,7 @@ class SupercoolingResult:
     t_hist: np.ndarray
     T_wall_hist: np.ndarray  # Extrapolated cooled wall temperature T(x=0, t) [K]
     T_probe_hist: np.ndarray  # Temperature at fixed physical probe x = probe_x [K]
-    T_center_hist: np.ndarray  # Adiabatic centerline temperature T(x=L_x, t) [K]
+    T_center_hist: np.ndarray  # Last cell center x = L_x - dx/2 (adiabatic right wall) [K]
     solid_fraction_hist: np.ndarray  # Mean solid fraction in [0, 1]
     probe_x: float  # Fixed physical probe location [m]
     energy_stored: float  # dx * sum(H_final - H_init) [J / m^2]

@@ -3,7 +3,7 @@
 import unittest
 import numpy as np
 
-from pcm_analysis.materials import OCTADECANE_PCM
+from pcm_analysis.materials import OCTADECANE_PCM, PCMMaterial
 from pcm_analysis.stefan_exact import neumann_transcendental, solve_neumann_two_phase
 
 
@@ -70,6 +70,25 @@ class TestNeumannExact(unittest.TestCase):
             T_p = float(self.sol.temperature(np.array([x_pt + dx]), t)[0])
             d2T_dx2 = (T_p - 2.0 * T_0 + T_m) / (dx * dx)
             self.assertLess(abs(dT_dt - alpha * d2T_dx2) / max(abs(dT_dt), 1e-6), 1e-5)
+
+    def test_extreme_large_stefan_no_cutoff_discontinuity(self) -> None:
+        """Adversarial M4 regression: Ste_l = 1e300 has true root ~26.25 without lam=26 jump."""
+        m_ext = PCMMaterial(
+            name="extreme", rho=1000.0, c_s=1000.0, c_l=1000.0,
+            k_s=1.0, k_l=1.0, L=1.0, T_m=300.0,
+        )
+        # Ste_l = 1000 * 1e297 / 1 = 1e300 -> exp(lam^2) * sqrt(pi) * lam ~ 1e300 -> lam ~ 26.208
+        sol_ext = solve_neumann_two_phase(m_ext, 300.0 + 1e297, 300.0)
+        self.assertGreater(sol_ext.lam, 26.1)
+        res = neumann_transcendental(sol_ext.lam, 1e300, 0.0, sol_ext.nu)
+        self.assertLess(abs(res), 1e-10)
+
+    def test_material_positivity_validation(self) -> None:
+        """Non-positive thermophysical parameters must raise ValueError."""
+        with self.assertRaises(ValueError):
+            PCMMaterial("bad", rho=-1.0, c_s=1.0, c_l=1.0, k_s=1.0, k_l=1.0, L=1.0, T_m=300.0)
+        with self.assertRaises(ValueError):
+            PCMMaterial("bad", rho=1.0, c_s=1.0, c_l=1.0, k_s=1.0, k_l=1.0, L=0.0, T_m=300.0)
 
 
 if __name__ == "__main__":

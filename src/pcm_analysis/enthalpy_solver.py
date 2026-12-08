@@ -250,6 +250,7 @@ def solve_enthalpy_implicit(
 
         converged = False
         rel_res = float("inf")
+        roundoff_floor = 64.0 * np.finfo(float).eps * max(1.0, r * m.alpha_max)
         for _ in range(max_iter):
             div, _, _ = _flux_divergence(H_cur, m, dx, phi_l, phi_r)
             res = H_cur - H_old - dt * div
@@ -273,21 +274,32 @@ def solve_enthalpy_implicit(
                 ab[2, :-1] = -r * dphi[:-1]
 
             delta = solve_banded((1, 1), ab, -res)
+            step_rel = float(np.max(np.abs(delta))) / scale
             # Backtracking line search for globalization on high-contrast k_s/k_l
             res_norm = float(np.linalg.norm(res))
+            res_l1 = float(np.sum(np.abs(res)))
             omega = 1.0
             accepted = False
-            while omega >= 1e-3:
+            best_H = H_cur + delta
+            best_l1 = float("inf")
+            while omega >= 1e-6:
                 H_try = H_cur + omega * delta
                 div_t, _, _ = _flux_divergence(H_try, m, dx, phi_l, phi_r)
                 res_try = H_try - H_old - dt * div_t
-                if float(np.linalg.norm(res_try)) < res_norm:
+                l1_try = float(np.sum(np.abs(res_try)))
+                if l1_try < best_l1:
+                    best_l1 = l1_try
+                    best_H = H_try
+                if float(np.linalg.norm(res_try)) < res_norm or l1_try < res_l1:
                     H_cur = H_try
                     accepted = True
                     break
                 omega *= 0.5
             if not accepted:
-                H_cur = H_cur + delta
+                H_cur = best_H
+            if step_rel <= 1e-14 and rel_res <= max(newton_tol, roundoff_floor):
+                converged = True
+                break
 
         if not converged:
             # Final post-update residual check

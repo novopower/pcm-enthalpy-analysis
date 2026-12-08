@@ -45,10 +45,13 @@ def neumann_transcendental(
     """
     if lam <= 0.0:
         raise ValueError("Similarity root lambda must be strictly positive.")
-    if lam > 26.0:
+    log_liquid = math.log(ste_l) - lam * lam
+    if log_liquid < -745.0:
         term_liquid = 0.0
+    elif log_liquid > 709.0:
+        term_liquid = float("inf")
     else:
-        term_liquid = ste_l / (math.exp(lam * lam) * float(erf(lam)))
+        term_liquid = math.exp(log_liquid) / float(erf(lam))
     term_solid = (
         ste_s / (nu * float(erfcx(nu * lam))) if ste_s > 0.0 else 0.0
     )

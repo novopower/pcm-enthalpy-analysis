@@ -104,7 +104,7 @@ class TestConservationAndOrder(unittest.TestCase):
         l1_final = float(np.sum(np.abs(res_b.H_final - res_a.H_final)))
         self.assertLessEqual(l1_final, l1_init * (1.0 + 1e-12))
 
-    def test_theorem5_ahc_defect_and_secant_conservative_baseline(self) -> None:
+    def test_theorem4_2_ahc_defect_and_secant_conservative_baseline(self) -> None:
         """Theorem 4.2 defect identity + verification of matched secant conservative AHC."""
         eps = 0.2
         T_pts = np.linspace(self.m.T_m - 2.0, self.m.T_m + 2.0, 41)
@@ -163,6 +163,20 @@ class TestConservationAndOrder(unittest.TestCase):
                 T_left_fn=lambda _: self.T_w,
                 T_right_fn=lambda t: float(self.sol.temperature(np.array([L_tight]), t)[0]),
             )
+
+    def test_implicit_high_fourier_roundoff_floor(self) -> None:
+        """Adversarial M3 regression: Fo = 2e5 converges cleanly without spurious RuntimeError."""
+        m_hc = PCMMaterial(
+            name="hc", rho=1000.0, c_s=1000.0, c_l=1000.0,
+            k_s=100.0, k_l=0.01, L=1.0e5, T_m=300.0,
+        )
+        N = 50
+        T0 = np.full(N, 290.0)
+        res = solve_enthalpy_implicit(
+            m_hc, 0.05, N, 0.0, 10000.0, 5, T0,
+            lambda _: 295.0, lambda _: 290.0,
+        )
+        self.assertLess(res.rel_energy_error, 1e-11)
 
 
 if __name__ == "__main__":

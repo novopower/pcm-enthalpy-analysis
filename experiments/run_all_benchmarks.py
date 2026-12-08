@@ -250,7 +250,8 @@ def main() -> None:
         s_ex_l = sol.interface_position(rl.t_hist)
         landau_s_err.append(float(np.max(np.abs(rl.s_hist - s_ex_l))) / s_end)
         T_num_eval = rl.evaluate_temperature(x_eval_L2)
-        landau_T_err.append(float(np.sqrt(np.trapezoid((T_num_eval - T_ex_eval) ** 2, x_eval_L2) / L_x)))
+        trapezoid_fn = getattr(np, "trapezoid", getattr(np, "trapz", None))
+        landau_T_err.append(float(np.sqrt(trapezoid_fn((T_num_eval - T_ex_eval) ** 2, x_eval_L2) / L_x)))
         landau_dof.append(2 * n_sub)
 
     slope_enth_last = float(np.log2(enth_s_err[-2] / enth_s_err[-1]))
